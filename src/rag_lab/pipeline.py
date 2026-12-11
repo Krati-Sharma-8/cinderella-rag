@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+
 import numpy as np
+
 from .chunking import chunk_document
 from .cleaner import clean_document
 from .config import DEFAULTS
@@ -11,6 +13,7 @@ from .loader import load_document
 from .models import Chunk
 from .retrieval import Retriever
 from .vector_store import VectorStore
+
 
 def build_index(strategy=DEFAULTS.chunk_strategy, chunk_size=DEFAULTS.chunk_size,
                 overlap=DEFAULTS.chunk_overlap, model_name=DEFAULTS.embedding_model,

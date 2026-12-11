@@ -4,7 +4,7 @@ import logging
 
 import streamlit as st
 
-from rag_lab.demo import Demo, DemoBusy, MAX_QUESTION_LENGTH, PROFILES, TOP_K
+from rag_lab.demo import MAX_QUESTION_LENGTH, PROFILES, TOP_K, Demo, DemoBusy
 
 log = logging.getLogger(__name__)
 METRIC_LABELS = {"cosine": "Cosine", "dot_product": "Dot product", "l2": "Squared L2"}

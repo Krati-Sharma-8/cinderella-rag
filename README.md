@@ -1,100 +1,71 @@
-# Cinderella RAG Lab
+# Cinderella RAG
 
-An intentionally small, framework-free playground for seeing every part of Retrieval-Augmented Generation (RAG). It uses one local Cinderella story. Retrieval works without an API key; generation is optional.
+**[Try the live demo](https://cinderella-rag.onrender.com/)** · No account or API key required. The free host may take about a minute to wake.
 
-## The idea
+Ask a question about a public-domain telling of Cinderella, then see the passages the app found and the source behind its answer. The familiar story makes it easy to spot when a search misses the relevant text or when the answer model misreads it. The same debugging technique applies to assistants that answer from manuals, help articles, or internal documentation.
 
-RAG first **retrieves** relevant source passages and then optionally asks a language model to answer from those passages. This separates finding evidence from writing an answer.
+[![Cinderella RAG live demo answering a question about the ball, with ranked story passages and a supporting chunk](docs/cinderella-rag.webp)](https://cinderella-rag.onrender.com/)
 
-```text
-                        INGESTION
-cinderella.txt → Loader → Cleaner → Chunker → Embedding Model → FAISS Index
+## Try it
 
-                          QUERY
-Question → Embedding Model → Query Vector → FAISS Search → Top-K Chunks
-                                                        ├→ display retrieval
-                                                        ↓
-                                                  Build Context
-                                                        ↓
-                                                   Optional LLM
-                                                        ↓
-                                                      Answer
+1. Open the demo and select **Search the story** to try the prefilled question, *Who fell in love with Cinderella at the ball?*
+2. Check the **Generated answer** and its chunk number. Open **Retrieved passages** to see the source text, ranking, and scores.
+3. Ask *What would happen to the coach after midnight?* Then change **Chunking profile**, **Similarity metric**, or **Passages to retrieve** and run the same question again. Open **Inspect the model context and index** to see which text the answer model received.
+
+The demo searches one English story. If a response fails the passage check, the app displays the retrieved evidence and reports that it found no passage-backed answer.
+
+## Engineering
+
+**Stack** · Python, Streamlit, FAISS, MiniLM with ONNX Runtime, and FLAN-T5 Small with CTranslate2.
+
+```mermaid
+flowchart LR
+    subgraph Build["Build time"]
+        Story["Cinderella story"] --> Chunks["Clean and chunk"]
+        Chunks --> Embed["MiniLM document embeddings"]
+        Embed --> Index[("FAISS indexes + chunk metadata")]
+    end
+    subgraph Runtime["Search time"]
+        Browser["Streamlit browser"] --> Query["MiniLM question embedding"]
+        Query --> Retrieve["Rank passages with FAISS"]
+        Retrieve --> Context["Assemble bounded context"]
+        Context --> Generate["Decode with FLAN-T5 Small"]
+        Generate --> Check["Match answer to source chunk"]
+        Retrieve --> UI["Answer, passages and diagnostics"]
+        Check --> UI
+    end
+    Index --> Retrieve
 ```
 
-Each stage lives in a small module rather than LangChain or another RAG framework.
+- **Ingestion and indexing.** The build cleans the bundled [public-domain story](data/raw/cinderella.txt), splits it into overlapping character, word, or sentence windows, and creates 384-dimensional embeddings through masked mean pooling. FAISS stores flat indexes for exact search. Each index travels with its text, chunk IDs, and configuration.
+- **Retrieval and scoring.** The app embeds each question with the same MiniLM model used for the selected index. Cosine uses normalized inner product, dot product uses raw inner product, and squared L2 ranks smaller distances first. Changing top-k changes how many passages are returned. Changing the chunking profile or metric selects a different prebuilt index.
+- **Generation and provenance.** Streamlit calls the Python pipeline directly over its server session. The served app has a single question form and no separate REST API. FLAN-T5 Small decodes from ranked passages that fit its prompt budget. The app displays an answer only if its words match a contiguous phrase in one of those passages, ignoring case and punctuation. A passage match verifies where the phrase came from. Correctness still depends on retrieval and generation.
+- **Serving and reliability.** Model files are pinned by revision and checksum. The build packages them with read-only search artifacts, and the server reuses the CPU models across sessions. One search runs at a time, with a two-second minimum between starts, a 240-character question limit, a 448-token prompt budget, and a 32-token decoding limit. The UI reports busy and empty-input states and keeps retrieval visible when generation fails. The public app needs no inference credentials and makes no metered AI calls.
+- **Trade-offs.** A tiny corpus makes exact search simple to inspect. Fixed profiles keep public sessions from changing shared data and let the demo skip re-indexing at request time. Quantized CPU models fit a free instance, with limited generation quality and capacity. Render Free idles after 15 minutes and shares its monthly allowance across the workspace.
 
-## Setup and complete command guide
+Core code lives in [the pipeline](src/rag_lab/pipeline.py), [the FAISS store](src/rag_lab/vector_store.py), and [the hosted inference path](src/rag_lab/demo.py).
 
-Python 3.12 or newer is required. The first embedding command downloads the model once; later queries use its local cache.
+## Run locally
+
+Use Python 3.12 or later in a virtual environment. The CLI and configurable Streamlit lab use Sentence Transformers and download the embedding model on first use.
 
 ```bash
-# install runtime and test dependencies
+python -m venv .venv
+source .venv/bin/activate
 python -m pip install -e '.[dev]'
-
-# obtain/refresh the public-domain story (a usable local copy is already included)
-python scripts/download_story.py
-
-# inspect loading and lightweight cleaning
-python -m rag_lab.cli document
-
-# inspect every chunk
-python -m rag_lab.cli chunks --strategy characters --chunk-size 500 --overlap 100
-
-# inspect one real embedding
-python -m rag_lab.cli embed --chunk-id 3
-
-# create artifacts/index.faiss, chunks.json, and index_config.json
-python -m rag_lab.cli index --strategy characters --chunk-size 500 --overlap 100 --metric cosine
-
-# retrieval only: this never calls an LLM
-python -m rag_lab.cli search "Why did Cinderella leave the ball?" --top-k 5
-
-# retrieval plus optional generation
-python -m rag_lab.cli ask "What happened when midnight arrived?" --top-k 5
-
-# tests and learning UI
-pytest
+python -m rag_lab.cli index
+python -m rag_lab.cli search "Who fell in love with Cinderella at the ball?" --top-k 3
 streamlit run streamlit_app.py
+pytest
 ```
 
-To try another experiment, rebuild with (for example) `--chunk-size 300 --overlap 50 --metric l2`, then repeat the same search. `--top-k` changes only the number returned and therefore does **not** require rebuilding.
+In the local lab, change chunking, model, or metric and rebuild before querying. To try optional OpenAI-compatible generation with your own provider, copy [.env.example](.env.example) to a git-ignored `.env`, set `OPENAI_API_KEY` and the provider settings, then use `python -m rag_lab.cli ask` or the local **Generation enabled** checkbox. Provider charges depend on your account.
 
-## Learn the mechanics
+To reproduce the public app, use a separate Python 3.12 environment on Linux x86-64 with AVX2. The build downloads the checksummed CPU weights and generates the indexes.
 
-**Chunks** make a long document retrievable in focused pieces. Character size counts characters; word size counts whitespace-delimited words; sentence size counts simple punctuation-delimited sentences. Overlap repeats the end of one window at the start of the next so facts across a boundary are not separated. More overlap means more vectors and redundancy. It must be smaller than size so the window always advances.
-
-An **embedding** is a fixed-length numerical vector whose direction captures patterns of meaning learned by the model. It is not readable prose, but nearby semantic ideas tend to have nearby vectors. This model produces 384 dimensions. The `embed` command exposes values, shape, and norm rather than hiding them.
-
-**FAISS** stores vectors and performs exact nearest-neighbor search here:
-
-* **Cosine similarity** compares direction, ignoring magnitude. Both stored and query vectors are normalized, then inner product is used. Larger is better.
-* **Dot product** uses raw inner product, so direction and magnitude matter. Larger is better.
-* **L2** is squared Euclidean distance. Smaller is better. Its FAISS index is structurally different.
-
-**Top-K** means return the best K indexed chunks. Raising K offers generation more evidence but also more irrelevant context.
-
-## Diagnosing failure
-
-An answer can exist in the story but retrieval can miss it: a question and passage may embed differently, a boundary may split the fact, chunks may be too broad, or K may be too small. Inspect IDs, exact text, order, and scores before blaming generation. A **retrieval failure** means useful evidence never reached the context. A **generation failure** means good evidence was retrieved but the optional model misunderstood, ignored, or embellished it. The CLI and UI expose the exact context to distinguish these.
-
-Changing strategy, size, overlap, embedding model, or metric requires cleaning/chunking again, recomputing every document embedding, and rebuilding FAISS. The saved `index_config.json` records those choices; the UI refuses to search stale settings. Changing only question or Top-K does not rebuild: just the question embedding and search are repeated.
-
-## Optional answer generation
-
-Copy `.env.example` to `.env` and set `OPENAI_API_KEY` to use the deliberately tiny OpenAI-compatible provider. `OPENAI_MODEL` and `OPENAI_BASE_URL` are configurable. With no key, `ask` explicitly reports that generation is disabled while search remains fully functional. The prompt requires only retrieved context, an insufficiency admission, and supporting chunk IDs.
-
-## Reading order
-
-Start at `src/rag_lab/loader.py`, then follow:
-
-```text
-loader.py → cleaner.py → chunking.py → embeddings.py → vector_store.py
-→ retrieval.py → context_builder.py → generation.py → pipeline.py
-→ streamlit_app.py
+```bash
+bash scripts/build_demo.sh
+bash scripts/start_demo.sh
 ```
 
-`cli.py` shows how individual stages are exposed. `models.py` contains the two plain data records, and `config.py` centralizes defaults. Tests document boundary and mathematical guarantees. Evaluation prompts and expected keywords are in `evals/questions.json`.
-
-## Future Experiments
-
-After understanding this version, possible separate experiments include semantic or recursive chunking, BM25/hybrid retrieval, reranking, query rewriting, multi-query and parent-child retrieval, metadata filters, multiple formats, vector databases, approximate/HNSW indexes, RAGAS-style evaluation, conversation memory, and deployment. They are deliberately not implemented here.
+Render runs those commands with Python 3.12.14 and supplies `PORT`. The same app listens on port 8501 locally.
