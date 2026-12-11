@@ -15,10 +15,10 @@ from .vector_store import VectorStore
 def build_index(strategy=DEFAULTS.chunk_strategy, chunk_size=DEFAULTS.chunk_size,
                 overlap=DEFAULTS.chunk_overlap, model_name=DEFAULTS.embedding_model,
                 metric=DEFAULTS.similarity_metric, story_path=DEFAULTS.story_path,
-                artifacts_dir=DEFAULTS.artifacts_dir) -> dict:
+                artifacts_dir=DEFAULTS.artifacts_dir, *, embedder=None) -> dict:
     text = clean_document(load_document(story_path))
     chunks = chunk_document(text, strategy, chunk_size, overlap)
-    embedder = Embedder(model_name)
+    embedder = embedder if embedder is not None else Embedder(model_name)
     store = VectorStore(embedder.dimension, metric)
     store.add(embedder.embed_documents(chunks))
     artifacts = Path(artifacts_dir); artifacts.mkdir(parents=True, exist_ok=True)
@@ -30,14 +30,14 @@ def build_index(strategy=DEFAULTS.chunk_strategy, chunk_size=DEFAULTS.chunk_size
     (artifacts / "index_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     return config
 
-def load_retriever(artifacts_dir=DEFAULTS.artifacts_dir) -> tuple[Retriever, dict]:
+def load_retriever(artifacts_dir=DEFAULTS.artifacts_dir, *, embedder=None) -> tuple[Retriever, dict]:
     artifacts = Path(artifacts_dir)
     required = [artifacts / n for n in ("index.faiss", "chunks.json", "index_config.json")]
     if not all(path.is_file() for path in required):
         raise FileNotFoundError("Index artifacts are missing. Run `python -m rag_lab.cli index`.")
     config = json.loads(required[2].read_text(encoding="utf-8"))
     chunks = [Chunk.from_dict(item) for item in json.loads(required[1].read_text(encoding="utf-8"))]
-    embedder = Embedder(config["embedding_model"])
+    embedder = embedder if embedder is not None else Embedder(config["embedding_model"])
     if embedder.dimension != config["embedding_dimension"]:
         raise ValueError("Current embedding model dimension is incompatible with the saved index")
     store = VectorStore.load(required[0], config["similarity_metric"])

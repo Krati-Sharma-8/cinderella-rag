@@ -5,6 +5,8 @@ __pycache__/
 *.py[cod]
 artifacts/*.faiss
 artifacts/*.json
+artifacts/demo/
+.ruff_cache/
 !artifacts/.gitkeep
 
 *.egg-info/
